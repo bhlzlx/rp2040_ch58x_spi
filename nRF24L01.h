@@ -84,7 +84,7 @@ void nrf24_write_buffer(nrf24l01_t *nrf, uint8_t reg, uint8_t *buf, uint8_t len)
 void nrf24_config(nrf24l01_t *nrf, uint8_t channel, uint8_t payload_size);
 void nrf24_rx_mode(nrf24l01_t *nrf);
 bool nrf24_data_available(nrf24l01_t *nrf);
-void nrf24_read_payload(nrf24l01_t *nrf, uint8_t *buf, uint8_t len);
+void nrf24_read_payload(nrf24l01_t *nrf, uint8_t len, void(*payload_handler)(uint8_t* buf));
 void nrf24_reset_status(nrf24l01_t *nrf);
 void nrf24_set_rx_address(nrf24l01_t *nrf, uint8_t pipe, uint8_t *address, uint8_t length);
 void nrf24_set_tx_address(nrf24l01_t *nrf, uint8_t *address, uint8_t length);

@@ -441,13 +441,16 @@ bool nrf24_data_available(nrf24l01_t *nrf) {
 }
  
 // 读取接收到的数据
-void nrf24_read_payload(nrf24l01_t *nrf, uint8_t *buf, uint8_t len) {
+uint8_t payload[32];
+void nrf24_read_payload(nrf24l01_t *nrf, uint8_t len, void(*payload_handler)(uint8_t* buf)) {
     uint8_t cmd = NRF24_CMD_R_RX_PAYLOAD;
     do {
         nrf24_csn_digital_write(nrf, 0);
         spi_write_blocking(nrf->spi, &cmd, 1);
-        spi_read_blocking(nrf->spi, NRF24_CMD_NOP, buf, len);
+        spi_read_blocking(nrf->spi, NRF24_CMD_NOP, payload, len);
         nrf24_csn_digital_write(nrf, 1);
+        // 处理接收到的数据
+        payload_handler(payload);
         // // 检查RX FIFO是否为空
         uint8_t fifo_status = 0;
         fifo_status = nrf24_read_register(nrf, NRF24_REG_FIFO_STATUS);

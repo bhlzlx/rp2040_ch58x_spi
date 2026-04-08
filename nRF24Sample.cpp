@@ -20,8 +20,8 @@
 #define NRF24_IRQ_PIN  21
 
 // nRF24L01配置
-#define NRF24_CHANNEL     8  // 2.408 GHz
-#define NRF24_PAYLOAD_SIZE 4 + 2 // RSSI + packet size
+#define NRF24_CHANNEL     100  // 2.408 GHz
+#define NRF24_PAYLOAD_SIZE 4 + 4 // RSSI + packet size
 
 #include "nRF24L01.h"
 
@@ -125,20 +125,61 @@ struct msg_unwrapper {
 };
 
 
+uint32_t packet_count = 0;
+
+// 正确率验证统计变量
+uint32_t total_packets_received = 0;
+uint32_t valid_packets = 0;
+uint32_t invalid_packets = 0;
+uint32_t crc_errors = 0;
+uint32_t last_status_print = 0;
+uint32_t last_packet_time = 0;
+float success_rate = 0.0f;
+float error_rate = 0.0f;
+
+msg_unwrapper msg;
+
+void handle_payload(uint8_t *buf) {
+    memcpy(&msg, buf, sizeof(msg));
+    printf("Received: %02x %02x %02x %02x\n", msg.data[0], msg.data[1], msg.data[2], msg.key_state.reserved);
+    // 位反转处理
+    for(int i = 0; i < NRF24_PAYLOAD_SIZE; i++) {
+        buf[i] = reverse_bits_table[buf[i]];
+    }
+    uint8_t rssi =  buf[0];
+    uint8_t packet_size =  buf[1];
+    msg.data[0] = buf[2];
+    msg.data[1] = buf[3];
+    msg.data[2] = buf[4];
+    
+    // CRC校验
+    bool valid = checkCRC(buf + 2, 3, buf[5]);
+    
+    if(valid) {
+        printf("CRC check pass\n");
+        valid_packets++;
+    }
+    else {
+        printf("CRC check fail\n");
+        invalid_packets++;
+    }
+    total_packets_received++;
+}
+
 int main()
 {
     stdio_init_all();
 
-    // SPI initialisation. This example will use SPI at 1MHz.
-    spi_init(SPI_PORT, 1000*1000);
-    gpio_set_function(PIN_MISO, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_CS,   GPIO_FUNC_SIO);
-    gpio_set_function(PIN_SCK,  GPIO_FUNC_SPI);
-    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
+    // // SPI initialisation. This example will use SPI at 1MHz.
+    // spi_init(SPI_PORT, 1000*1000);
+    // gpio_set_function(PIN_MISO, GPIO_FUNC_SPI);
+    // gpio_set_function(PIN_CS,   GPIO_FUNC_SIO);
+    // gpio_set_function(PIN_SCK,  GPIO_FUNC_SPI);
+    // gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
     
-    // Chip select is active-low, so we'll initialise it to a driven-high state
-    gpio_set_dir(PIN_CS, GPIO_OUT);
-    gpio_put(PIN_CS, 1);
+    // // Chip select is active-low, so we'll initialise it to a driven-high state
+    // gpio_set_dir(PIN_CS, GPIO_OUT);
+    // gpio_put(PIN_CS, 1);
     // For more examples of SPI use see https://github.com/raspberrypi/pico-examples/tree/master/spi
 
     // PIO Blinking example
@@ -152,6 +193,16 @@ int main()
     blink_pin_forever(pio, 0, offset, 6, 3);
     #endif
     // For more pio examples see https://github.com/raspberrypi/pico-examples/tree/master/pio
+
+    spi_init(SPI_PORT, 1000*1000);
+    gpio_set_function(PIN_MISO, GPIO_FUNC_SPI);
+    gpio_set_function(PIN_CS,   GPIO_FUNC_SIO);
+    gpio_set_function(PIN_SCK,  GPIO_FUNC_SPI);
+    gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
+    
+    // Chip select is active-low, so we'll initialise it to a driven-high state
+    gpio_set_dir(PIN_CS, GPIO_OUT);
+    gpio_put(PIN_CS, 1);
 
     // Set up our UART
     uart_init(UART_ID, BAUD_RATE);
@@ -173,7 +224,10 @@ int main()
     nrf24_init(&nrf24, SPI_PORT, PIN_CS, NRF24_CE_PIN, NRF24_IRQ_PIN);
     nrf24_config(&nrf24, NRF24_CHANNEL, NRF24_PAYLOAD_SIZE);
 
-    // uint8_t channel_get = nrf24_get_channel(&nrf24);
+    
+
+    uint8_t rf_setup = nrf24_read_register(&nrf24, NRF24_REG_RF_SETUP);
+    printf("RF_SETUP: %02x\n", rf_setup);
     // uint8_t rate_get = nrf24_get_data_rate(&nrf24);
     // printf("Current channel: %d\n", channel_get);
     // printf("Current data rate: %d\n", rate_get);
@@ -181,7 +235,8 @@ int main()
     printf("Listening on channel %d\n", NRF24_CHANNEL);
 
     uint8_t rx_buffer[NRF24_PAYLOAD_SIZE];
-    uint32_t packet_count = 0;
+    uint32_t baudrate = spi_get_baudrate(SPI_PORT);
+    printf("SPI baudrate: %d\n", baudrate);
 
     uint8_t addr_width = nrf24_read_register(&nrf24, NRF24_REG_SETUP_AW);
 
@@ -189,26 +244,77 @@ int main()
 
     while (true) {
         // 检查是否有数据
-        // char msg [] = "hello";
         if (nrf24_data_available(&nrf24)) {
+            
             memset(rx_buffer, 0, NRF24_PAYLOAD_SIZE);
             // 读取数据
-            nrf24_read_payload(&nrf24, rx_buffer, NRF24_PAYLOAD_SIZE);
-            for(int i = 0; i < NRF24_PAYLOAD_SIZE; i++) {
-                rx_buffer[i] = reverse_bits_table[rx_buffer[i]];
-            }
-            bool valid = checkCRC(rx_buffer + 2, 3, rx_buffer[5]);
-            if(valid) {
-                uint8_t rssi =  rx_buffer[0];
-                uint8_t packet_size =  rx_buffer[1];
-                msg_unwrapper msg;
-                msg.data[0] = rx_buffer[2];
-                msg.data[1] = rx_buffer[3];
-                msg.data[2] = rx_buffer[4];
-                printf("rssi: %d, packet_size: %d, key_state: %d\n", rssi, packet_size, msg.key_state.up);
-            }
+            nrf24_read_payload(&nrf24, NRF24_PAYLOAD_SIZE, handle_payload);
+            // 更新最后接收时间
+            last_packet_time = to_ms_since_boot(get_absolute_time());
         }
         
-        sleep_ms(16);  // 短暂延迟，避免过度占用CPU
+        // 每5秒打印一次通信质量报告
+        uint32_t current_time = to_ms_since_boot(get_absolute_time());
+        if (current_time - last_status_print > 5000) {
+            // 计算正确率和错误率
+            if (total_packets_received > 0) {
+                success_rate = (float)valid_packets / total_packets_received * 100.0f;
+                error_rate = (float)invalid_packets / total_packets_received * 100.0f;
+            }
+            
+            // 检查通信中断
+            uint32_t time_since_last_packet = current_time - last_packet_time;
+            bool communication_lost = (time_since_last_packet > 10000); // 10秒无数据
+            
+            printf("\n📊 === 通信质量报告 ===\n");
+            printf("📈 统计时段: 5秒\n");
+            printf("📦 总接收包数: %lu\n", total_packets_received);
+            printf("✅ 有效数据包: %lu\n", valid_packets);
+            printf("❌ 无效数据包: %lu\n", invalid_packets);
+            printf("🔍 CRC错误数: %lu\n", crc_errors);
+            printf("🎯 正确率: %.2f%%\n", success_rate);
+            printf("⚠️  错误率: %.2f%%\n", error_rate);
+            printf("⏰ 距最后数据包: %lums\n", time_since_last_packet);
+            
+            // 通信质量评级
+            printf("📋 质量评级: ");
+            if (success_rate >= 99.0f) {
+                printf("💎 优秀 (≥99%%) \n");
+            } else if (success_rate >= 95.0f) {
+                printf("✅ 良好 (95-99%%) \n");
+            } else if (success_rate >= 80.0f) {
+                printf("⚠️  一般 (80-95%%) \n");
+            } else {
+                printf("❌ 较差 (<80%%) \n");
+            }
+            
+            // 实时性能评估
+            printf("⚡ 实时性能: ");
+            if (total_packets_received >= 50) {
+                printf("🔥 高流量\n");
+            } else if (total_packets_received >= 10) {
+                printf("📊 中等流量\n");
+            } else if (total_packets_received > 0) {
+                printf("📉 低流量\n");
+            } else {
+                printf("🔇 无数据\n");
+            }
+            
+            if (communication_lost) {
+                printf("🚨 通信中断警告: 超过10秒未收到数据\n");
+            }
+            
+            printf("======================\n\n");
+            
+            // 重置统计（保持5秒窗口统计）
+            total_packets_received = 0;
+            valid_packets = 0;
+            invalid_packets = 0;
+            crc_errors = 0;
+            
+            last_status_print = current_time;
+        }
+        
+        sleep_ms(1);  // 短暂延迟，避免过度占用CPU
     }
 }

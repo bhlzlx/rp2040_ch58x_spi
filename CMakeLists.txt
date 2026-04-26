@@ -39,7 +39,7 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(nRF24Sample nRF24Sample.cpp nRF24L01.c )
+add_executable(nRF24Sample nRF24Sample.cpp ch58x_spi.cpp )
 
 pico_set_program_name(nRF24Sample "nRF24Sample")
 pico_set_program_version(nRF24Sample "0.1")
